@@ -1,0 +1,3 @@
+docs = ["README.md", "skills/driftcheck/SKILL.md"]
+ignore_paths = ["src/removed.rs"]
+ignore_symbols = ["*_to_string", "<op>_to_string", "<cli-bin>", "ENV_VAR", "mod::item"]

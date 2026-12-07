@@ -1,0 +1,5 @@
+# DefId-based backstop to the mandatory typed HIR pass in tools/compiler-lints.
+disallowed-methods = [
+    { path = "std::thread::sleep", reason = "sleeping guesses when an event happened; wait on the event" },
+    { path = "std::sync::mpsc::Receiver::recv_timeout", reason = "use recv and an explicit cancellation signal instead of a timed receive" },
+]

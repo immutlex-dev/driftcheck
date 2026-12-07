@@ -1,0 +1,43 @@
+name: Rust
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install matching compiler components
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal \
+            --component clippy,rustfmt,rustc-dev,rust-src,llvm-tools-preview
+      - name: Bootstrap the real compiler gate
+        run: |
+          free -g
+          /usr/bin/time -v python3 tools/compiler-lints/bootstrap.py --lint
+      - name: Check formatting
+        run: |
+          cargo fmt --all -- --check
+          rustfmt --edition 2024 --check tools/compiler-lints/driver.rs \
+            tools/compiler-lints/wrapper.rs tools/compiler-lints/tests/fixtures/*.rs
+      - name: Build
+        run: |
+          free -g
+          /usr/bin/time -v cargo build --locked
+      - name: Clippy
+        run: |
+          free -g
+          /usr/bin/time -v cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test all workspace members and verify product packages
+        run: |
+          free -g
+          /usr/bin/time -v cargo test --workspace --locked

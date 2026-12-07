@@ -1,0 +1,22 @@
+[package]
+name = "driftcheck-compiler-tests"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.1"
+license = "AGPL-3.0-only"
+publish = false
+description = "Development-only tests of the standalone driftcheck typed compiler gate"
+
+[[test]]
+name = "compiler_policy"
+path = "tests/compiler_policy.rs"
+
+[[test]]
+name = "packaging"
+path = "tests/packaging.rs"
+
+[dev-dependencies]
+flate2 = ">=1.1.11"
+tar = ">=0.4.46"
+tempfile.workspace = true
+toml.workspace = true

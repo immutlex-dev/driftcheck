@@ -1,0 +1,7 @@
+[build]
+# Build the standalone compiler gate with python3 tools/compiler-lints/bootstrap.py.
+rustc-wrapper = "tools/compiler-lints/bin/driftcheck-rustc"
+rustc-workspace-wrapper = "clippy-driver"
+
+[env]
+CLIPPY_CONF_DIR = { value = ".", relative = true, force = true }

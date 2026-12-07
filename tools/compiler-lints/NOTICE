@@ -1,0 +1,24 @@
+Standalone development compiler tooling -- GNU AGPL version 3
+
+Copyright (c) 2026 immutlex-dev
+
+The driver, typed HIR policy, wrapper, bootstrap, tests, fixtures and
+documentation in this directory are provided under AGPL-3.0-only.
+The GNU Affero General Public License, version 3, is reproduced verbatim
+in LICENSE-AGPL-3.0. This tooling is NOT licensed under driftcheck's
+MIT OR Apache-2.0 product licenses.
+
+Modified 2026-12-07: the wrapper enforces Cargo primary packages even
+when Cargo extracts their sources outside the checkout during verification.
+Compiler executable names, environment variables and diagnostics use
+driftcheck-specific names. The typed analysis policy is unchanged.
+
+This is a standalone compiler/development program. It runs before rustc/Clippy;
+it is not a driftcheck library, runtime dependency, build dependency, or macro.
+No product crate links to it or includes it in its published archive.
+The product crates driftcheck, driftcheck-core and driftcheck-mcp remain
+MIT OR Apache-2.0.
+
+This tooling is distributed WITHOUT ANY WARRANTY, including the implied
+warranties of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+See LICENSE-AGPL-3.0 for the complete terms and source-distribution obligations.
