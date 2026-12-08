@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use ignore::WalkBuilder;
 
-use crate::types::{CheckRequest, DriftConfig};
+use crate::types::{CheckCoverage, CheckRequest, DriftConfig};
 
 /// Load `.driftcheck.toml` (explicit path or `<repo>/.driftcheck.toml`) and merge request overrides.
 pub fn resolve_config(req: &CheckRequest) -> Result<(PathBuf, DriftConfig), String> {
@@ -43,6 +43,9 @@ pub fn resolve_config(req: &CheckRequest) -> Result<(PathBuf, DriftConfig), Stri
     if let Some(bin) = &req.cli_bin {
         cfg.cli_bin = Some(bin.clone());
     }
+    if let Some(timeout_ms) = req.cli_timeout_ms {
+        cfg.cli_timeout_ms = Some(timeout_ms);
+    }
     for p in &req.ignore_paths {
         cfg.ignore_paths.push(p.clone());
     }
@@ -53,35 +56,48 @@ pub fn resolve_config(req: &CheckRequest) -> Result<(PathBuf, DriftConfig), Stri
     Ok((repo, cfg))
 }
 
-/// Discover all Markdown documentation files from configured `docs` and `extra_docs` entries.
-pub fn collect_doc_files(repo: &Path, cfg: &DriftConfig) -> Vec<(PathBuf, String)> {
+/// Discover all Markdown documentation files from configured `docs` and `extra_docs` entries,
+/// recording missing roots and scanned document count in `coverage`.
+pub fn collect_doc_files(
+    repo: &Path,
+    cfg: &DriftConfig,
+    coverage: &mut CheckCoverage,
+) -> Vec<(PathBuf, String)> {
     let mut files = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
 
-    let mut roots: Vec<PathBuf> = cfg
+    let mut roots: Vec<(String, PathBuf)> = cfg
         .docs
         .iter()
         .map(|entry| {
             let p = Path::new(entry);
-            if p.is_absolute() {
+            let abs = if p.is_absolute() {
                 p.to_path_buf()
             } else {
                 repo.join(p)
-            }
+            };
+            (entry.clone(), abs)
         })
         .collect();
 
     for extra in &cfg.extra_docs {
         let p = Path::new(extra);
-        roots.push(if p.is_absolute() {
+        let abs = if p.is_absolute() {
             p.to_path_buf()
         } else {
             repo.join(p)
-        });
+        };
+        roots.push((extra.clone(), abs));
     }
 
-    for root in roots {
+    for (raw_entry, root) in roots {
         if !root.exists() {
+            let label = display_path(repo, &root);
+            let missing = if label.is_empty() { raw_entry } else { label };
+            coverage
+                .warnings
+                .push(format!("missing documentation root `{missing}`"));
+            coverage.missing_doc_roots.push(missing);
             continue;
         }
         if root.is_file() {
@@ -108,6 +124,7 @@ pub fn collect_doc_files(repo: &Path, cfg: &DriftConfig) -> Vec<(PathBuf, String
     }
 
     files.sort_by(|a, b| a.1.cmp(&b.1));
+    coverage.docs_scanned = files.len();
     files
 }
 

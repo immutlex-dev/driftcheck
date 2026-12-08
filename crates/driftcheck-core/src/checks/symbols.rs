@@ -5,8 +5,8 @@ use pulldown_cmark::{Event, Parser};
 use regex::Regex;
 
 use crate::{
-    config::{is_ignored, line_for_offset},
-    types::{DriftConfig, Finding},
+    config::{display_path, is_ignored, line_for_offset},
+    types::{CheckCoverage, DriftConfig, Finding},
 };
 
 const SOURCE_EXTENSIONS: &[&str] = &[
@@ -17,9 +17,16 @@ pub fn check_symbols(
     repo: &Path,
     cfg: &DriftConfig,
     docs: &[(std::path::PathBuf, String)],
+    coverage: &mut CheckCoverage,
 ) -> Result<Vec<Finding>, String> {
-    let corpus_tokens = collect_source_tokens(repo, &cfg.ignore_paths)?;
+    let corpus_tokens = collect_source_tokens(repo, &cfg.ignore_paths, coverage)?;
     if corpus_tokens.is_empty() {
+        coverage
+            .skipped_checks
+            .push("symbols (no supported source files found)".to_string());
+        coverage
+            .warnings
+            .push("skipped symbols check: no supported source files found".to_string());
         return Ok(Vec::new());
     }
 
@@ -74,7 +81,11 @@ fn is_checkable_symbol(sym: &str) -> bool {
     has_underscore || has_path || is_camel
 }
 
-fn collect_source_tokens(repo: &Path, ignore_paths: &[String]) -> Result<HashSet<String>, String> {
+fn collect_source_tokens(
+    repo: &Path,
+    ignore_paths: &[String],
+    coverage: &mut CheckCoverage,
+) -> Result<HashSet<String>, String> {
     let token_re = Regex::new(r"[A-Za-z_][A-Za-z0-9_]*").map_err(|e| e.to_string())?;
     let mut tokens = HashSet::new();
 
@@ -98,9 +109,18 @@ fn collect_source_tokens(repo: &Path, ignore_paths: &[String]) -> Result<HashSet
         if !is_src {
             continue;
         }
-        if let Ok(text) = std::fs::read_to_string(path) {
-            for m in token_re.find_iter(&text) {
-                tokens.insert(m.as_str().to_string());
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                for m in token_re.find_iter(&text) {
+                    tokens.insert(m.as_str().to_string());
+                }
+            }
+            Err(err) => {
+                let rel = display_path(repo, path);
+                coverage
+                    .warnings
+                    .push(format!("unreadable source file `{rel}`: {err}"));
+                coverage.unreadable_files.push(rel);
             }
         }
     }

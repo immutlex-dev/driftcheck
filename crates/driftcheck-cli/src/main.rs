@@ -48,6 +48,8 @@ struct CommonArgs {
     banned_terms: Vec<String>,
     #[arg(long)]
     cli_bin: Option<String>,
+    #[arg(long)]
+    cli_timeout_ms: Option<u64>,
     #[arg(long = "ignore-path")]
     ignore_paths: Vec<String>,
     #[arg(long = "ignore-symbol")]
@@ -56,9 +58,11 @@ struct CommonArgs {
     format: OutputFormat,
     #[arg(long, value_enum, default_value_t = ColorMode::Auto)]
     color: ColorMode,
+    #[arg(long)]
+    coverage: bool,
 }
 
-impl From<CommonArgs> for (CheckRequest, OutputFormat, ColorMode) {
+impl From<CommonArgs> for (CheckRequest, OutputFormat, ColorMode, bool) {
     fn from(a: CommonArgs) -> Self {
         (
             CheckRequest {
@@ -68,20 +72,25 @@ impl From<CommonArgs> for (CheckRequest, OutputFormat, ColorMode) {
                 extra_docs: a.extra_docs,
                 banned_terms: a.banned_terms,
                 cli_bin: a.cli_bin,
+                cli_timeout_ms: a.cli_timeout_ms,
                 ignore_paths: a.ignore_paths,
                 ignore_symbols: a.ignore_symbols,
             },
             a.format,
             a.color,
+            a.coverage,
         )
     }
 }
 
-fn emit(res: Result<CheckOutput, String>) -> ExitCode {
+fn emit(res: Result<CheckOutput, String>, show_coverage: bool) -> ExitCode {
     match res {
         Ok(out) => {
             if !out.rendered.is_empty() {
                 println!("{}", out.rendered);
+            }
+            if show_coverage {
+                eprintln!("{}", out.coverage.format_summary());
             }
             if out.finding_count > 0 {
                 ExitCode::from(1)
@@ -98,27 +107,27 @@ fn emit(res: Result<CheckOutput, String>) -> ExitCode {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let res = match cli.command {
+    let (res, show_coverage) = match cli.command {
         Command::Check(args) => {
-            let (req, fmt, color) = args.into();
-            check_all_to_string_with_color(&req, fmt, color)
+            let (req, fmt, color, cov) = args.into();
+            (check_all_to_string_with_color(&req, fmt, color), cov)
         }
         Command::Paths(args) => {
-            let (req, fmt, color) = args.into();
-            check_paths_to_string_with_color(&req, fmt, color)
+            let (req, fmt, color, cov) = args.into();
+            (check_paths_to_string_with_color(&req, fmt, color), cov)
         }
         Command::Terms(args) => {
-            let (req, fmt, color) = args.into();
-            check_terms_to_string_with_color(&req, fmt, color)
+            let (req, fmt, color, cov) = args.into();
+            (check_terms_to_string_with_color(&req, fmt, color), cov)
         }
         Command::CliHelp(args) => {
-            let (req, fmt, color) = args.into();
-            check_cli_help_to_string_with_color(&req, fmt, color)
+            let (req, fmt, color, cov) = args.into();
+            (check_cli_help_to_string_with_color(&req, fmt, color), cov)
         }
         Command::Symbols(args) => {
-            let (req, fmt, color) = args.into();
-            check_symbols_to_string_with_color(&req, fmt, color)
+            let (req, fmt, color, cov) = args.into();
+            (check_symbols_to_string_with_color(&req, fmt, color), cov)
         }
     };
-    emit(res)
+    emit(res, show_coverage)
 }

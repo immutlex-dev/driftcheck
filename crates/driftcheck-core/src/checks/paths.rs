@@ -51,9 +51,10 @@ pub fn check_paths(
                 }
                 Event::Code(code) => {
                     let text = code.as_ref().trim();
-                    if looks_like_repo_path(text)
-                        && !is_ignored(repo, &repo.join(text), &cfg.ignore_paths)
-                        && !target_exists(repo, doc_dir, text)
+                    let normalized = text.replace('\\', "/");
+                    if looks_like_repo_path(&normalized)
+                        && !is_ignored(repo, &repo.join(&normalized), &cfg.ignore_paths)
+                        && !target_exists(repo, doc_dir, &normalized)
                     {
                         findings.push(Finding {
                             doc_file: doc_display.clone(),
@@ -155,7 +156,8 @@ fn contains_template_markers(s: &str) -> bool {
 }
 
 fn target_exists(repo: &Path, doc_dir: &Path, raw: &str) -> bool {
-    let clean = strip_line_suffix(raw).trim_end_matches('/');
+    let normalized = strip_line_suffix(raw).replace('\\', "/");
+    let clean = normalized.trim_end_matches('/');
     if clean.is_empty() {
         return true;
     }

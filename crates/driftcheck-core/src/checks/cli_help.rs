@@ -1,19 +1,30 @@
-use std::{collections::BTreeSet, path::Path, process::Command};
+use std::{
+    collections::BTreeSet,
+    path::Path,
+    process::{Command, Output, Stdio},
+};
 
 use pulldown_cmark::{Event, Parser};
 use regex::Regex;
 
 use crate::{
     config::line_for_offset,
-    types::{DriftConfig, Finding},
+    types::{CheckCoverage, DriftConfig, Finding},
 };
 
 pub fn check_cli_help(
     repo: &Path,
     cfg: &DriftConfig,
     docs: &[(std::path::PathBuf, String)],
+    coverage: &mut CheckCoverage,
 ) -> Result<Vec<Finding>, String> {
     let Some(cli_bin) = cfg.cli_bin.as_deref() else {
+        coverage
+            .skipped_checks
+            .push("cli_help (cli_bin not configured)".to_string());
+        coverage
+            .warnings
+            .push("skipped cli_help check: cli_bin not configured".to_string());
         return Ok(Vec::new());
     };
 
@@ -26,7 +37,7 @@ pub fn check_cli_help(
         }
     };
 
-    let help_text = run_help(&bin_path, &["--help"])?;
+    let help_text = run_help(&bin_path, &["--help"], cfg.cli_timeout_ms)?;
     let flag_re = Regex::new(r"--[a-zA-Z0-9][a-zA-Z0-9-]*").map_err(|e| e.to_string())?;
     let mut live_flags: BTreeSet<String> = flag_re
         .find_iter(&help_text)
@@ -35,7 +46,7 @@ pub fn check_cli_help(
 
     // Also inspect top-level subcommands listed under `Commands:` in clap help.
     for sub in parse_subcommands(&help_text) {
-        if let Ok(sub_help) = run_help(&bin_path, &[&sub, "--help"]) {
+        if let Ok(sub_help) = run_help(&bin_path, &[&sub, "--help"], cfg.cli_timeout_ms) {
             for m in flag_re.find_iter(&sub_help) {
                 live_flags.insert(m.as_str().to_string());
             }
@@ -74,11 +85,49 @@ pub fn check_cli_help(
     Ok(findings)
 }
 
-fn run_help(bin: &Path, args: &[&str]) -> Result<String, String> {
+fn run_help(bin: &Path, args: &[&str], timeout_ms: Option<u64>) -> Result<String, String> {
+    if let Some(ms) = timeout_ms {
+        return run_help_with_timeout(bin, args, ms);
+    }
     let output = Command::new(bin)
         .args(args)
         .output()
         .map_err(|e| format!("failed to run {} {}: {e}", bin.display(), args.join(" ")))?;
+    format_help_output(bin, args, output)
+}
+
+fn run_help_with_timeout(bin: &Path, args: &[&str], timeout_ms: u64) -> Result<String, String> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .map_err(|e| format!("failed to create timeout runtime: {e}"))?;
+    let child = Command::new(bin)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("failed to run {} {}: {e}", bin.display(), args.join(" ")))?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    let bin_display = bin.display().to_string();
+    let args_joined = args.join(" ");
+    let output = rt.block_on(async move {
+        let budget = std::time::Duration::from_millis(timeout_ms);
+        let deadline = tokio::time::sleep_until(tokio::time::Instant::now() + budget);
+        tokio::pin!(deadline);
+        tokio::select! {
+            res = rx => res
+                .map_err(|_| format!("{bin_display} {args_joined} waiter dropped"))?
+                .map_err(|e| format!("failed to run {bin_display} {args_joined}: {e}")),
+            _ = &mut deadline => Err(format!("{bin_display} {args_joined} timed out after {timeout_ms}ms")),
+        }
+    })?;
+    format_help_output(bin, args, output)
+}
+
+fn format_help_output(bin: &Path, args: &[&str], output: Output) -> Result<String, String> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() && stdout.is_empty() {

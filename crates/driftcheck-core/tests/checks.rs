@@ -175,3 +175,97 @@ Missing: `ghost_sym`.
     assert_eq!(out.finding_count, 1);
     assert!(out.rendered.contains("ghost_sym"));
 }
+
+#[test]
+fn paths_checks_windows_backslash_references() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("scripts")).unwrap();
+    std::fs::write(root.join("scripts/live.js"), "console.log('ok');\n").unwrap();
+    std::fs::write(
+        root.join("README.md"),
+        "Live: `scripts\\live.js`.\nMissing: `scripts\\missing.js` and `.\\scripts\\missing2.js`.\n",
+    )
+    .unwrap();
+
+    let req = CheckRequest {
+        repo: root.to_path_buf(),
+        ..Default::default()
+    };
+    let out = check_paths_to_string(&req, OutputFormat::Json).unwrap();
+    assert_eq!(out.finding_count, 2);
+    assert!(!out.rendered.contains("live.js"));
+    assert!(out.rendered.contains("missing.js"));
+    assert!(out.rendered.contains("missing2.js"));
+}
+
+#[test]
+fn coverage_reports_scanned_docs_missing_roots_and_skipped_checks() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("README.md"), "# Clean\n").unwrap();
+    std::fs::write(
+        root.join(".driftcheck.toml"),
+        "docs = [\"README.md\", \"docs/missing-dir\"]\n",
+    )
+    .unwrap();
+
+    let req = CheckRequest {
+        repo: root.to_path_buf(),
+        ..Default::default()
+    };
+    let out = check_all_to_string(&req, OutputFormat::Text).unwrap();
+    assert_eq!(out.finding_count, 0);
+    assert!(out.rendered.is_empty());
+    assert_eq!(out.coverage.docs_scanned, 1);
+    assert!(
+        out.coverage
+            .missing_doc_roots
+            .iter()
+            .any(|r| r.contains("docs/missing-dir"))
+    );
+    assert!(
+        out.coverage
+            .skipped_checks
+            .iter()
+            .any(|s| s.contains("symbols"))
+    );
+    assert!(
+        out.coverage
+            .skipped_checks
+            .iter()
+            .any(|s| s.contains("cli_help"))
+    );
+    assert!(!out.coverage.warnings.is_empty());
+}
+
+#[test]
+fn cli_help_enforces_configurable_timeout() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("README.md"), "# Demo\n`--help`\n").unwrap();
+
+    #[cfg(unix)]
+    let bin = {
+        use std::os::unix::fs::PermissionsExt;
+        let p = root.join("hanging_cli.sh");
+        std::fs::write(&p, "#!/bin/sh\nsleep 5\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    };
+    #[cfg(windows)]
+    let bin = {
+        let p = root.join("hanging_cli.cmd");
+        std::fs::write(&p, "@echo off\r\nping -n 6 127.0.0.1 > nul\r\n").unwrap();
+        p
+    };
+
+    let req = CheckRequest {
+        repo: root.to_path_buf(),
+        cli_bin: Some(bin.display().to_string()),
+        cli_timeout_ms: Some(100),
+        ..Default::default()
+    };
+    let err = check_cli_help_to_string(&req, OutputFormat::Json).unwrap_err();
+    assert!(err.contains("timed out"), "unexpected error: {err}");
+}

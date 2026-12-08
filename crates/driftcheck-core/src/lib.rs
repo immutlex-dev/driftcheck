@@ -10,10 +10,11 @@ pub mod types;
 pub use color::{ColorMode, Painter, effective_color};
 use config::{collect_doc_files, resolve_config};
 pub use format::OutputFormat;
-pub use types::{CheckOutput, CheckRequest, DriftConfig, Finding};
+pub use types::{CheckCoverage, CheckOutput, CheckRequest, DriftConfig, Finding};
 
 fn render_findings(
     mut findings: Vec<Finding>,
+    coverage: CheckCoverage,
     format: OutputFormat,
     color: ColorMode,
 ) -> Result<CheckOutput, String> {
@@ -45,6 +46,7 @@ fn render_findings(
     Ok(CheckOutput {
         rendered,
         finding_count,
+        coverage,
     })
 }
 
@@ -61,9 +63,10 @@ pub fn check_paths_to_string_with_color(
     color: ColorMode,
 ) -> Result<CheckOutput, String> {
     let (repo, cfg) = resolve_config(req)?;
-    let docs = collect_doc_files(&repo, &cfg);
+    let mut coverage = CheckCoverage::default();
+    let docs = collect_doc_files(&repo, &cfg, &mut coverage);
     let findings = checks::paths::check_paths(&repo, &cfg, &docs)?;
-    render_findings(findings, format, color)
+    render_findings(findings, coverage, format, color)
 }
 
 pub fn check_terms_to_string(
@@ -79,9 +82,10 @@ pub fn check_terms_to_string_with_color(
     color: ColorMode,
 ) -> Result<CheckOutput, String> {
     let (repo, cfg) = resolve_config(req)?;
-    let docs = collect_doc_files(&repo, &cfg);
+    let mut coverage = CheckCoverage::default();
+    let docs = collect_doc_files(&repo, &cfg, &mut coverage);
     let findings = checks::terms::check_terms(&repo, &cfg, &docs)?;
-    render_findings(findings, format, color)
+    render_findings(findings, coverage, format, color)
 }
 
 pub fn check_cli_help_to_string(
@@ -97,9 +101,10 @@ pub fn check_cli_help_to_string_with_color(
     color: ColorMode,
 ) -> Result<CheckOutput, String> {
     let (repo, cfg) = resolve_config(req)?;
-    let docs = collect_doc_files(&repo, &cfg);
-    let findings = checks::cli_help::check_cli_help(&repo, &cfg, &docs)?;
-    render_findings(findings, format, color)
+    let mut coverage = CheckCoverage::default();
+    let docs = collect_doc_files(&repo, &cfg, &mut coverage);
+    let findings = checks::cli_help::check_cli_help(&repo, &cfg, &docs, &mut coverage)?;
+    render_findings(findings, coverage, format, color)
 }
 
 pub fn check_symbols_to_string(
@@ -115,9 +120,10 @@ pub fn check_symbols_to_string_with_color(
     color: ColorMode,
 ) -> Result<CheckOutput, String> {
     let (repo, cfg) = resolve_config(req)?;
-    let docs = collect_doc_files(&repo, &cfg);
-    let findings = checks::symbols::check_symbols(&repo, &cfg, &docs)?;
-    render_findings(findings, format, color)
+    let mut coverage = CheckCoverage::default();
+    let docs = collect_doc_files(&repo, &cfg, &mut coverage);
+    let findings = checks::symbols::check_symbols(&repo, &cfg, &docs, &mut coverage)?;
+    render_findings(findings, coverage, format, color)
 }
 
 pub fn check_all_to_string(
@@ -133,11 +139,22 @@ pub fn check_all_to_string_with_color(
     color: ColorMode,
 ) -> Result<CheckOutput, String> {
     let (repo, cfg) = resolve_config(req)?;
-    let docs = collect_doc_files(&repo, &cfg);
+    let mut coverage = CheckCoverage::default();
+    let docs = collect_doc_files(&repo, &cfg, &mut coverage);
     let mut findings = Vec::new();
     findings.extend(checks::paths::check_paths(&repo, &cfg, &docs)?);
     findings.extend(checks::terms::check_terms(&repo, &cfg, &docs)?);
-    findings.extend(checks::cli_help::check_cli_help(&repo, &cfg, &docs)?);
-    findings.extend(checks::symbols::check_symbols(&repo, &cfg, &docs)?);
-    render_findings(findings, format, color)
+    findings.extend(checks::cli_help::check_cli_help(
+        &repo,
+        &cfg,
+        &docs,
+        &mut coverage,
+    )?);
+    findings.extend(checks::symbols::check_symbols(
+        &repo,
+        &cfg,
+        &docs,
+        &mut coverage,
+    )?);
+    render_findings(findings, coverage, format, color)
 }
