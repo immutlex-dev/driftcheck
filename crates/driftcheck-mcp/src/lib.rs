@@ -4,16 +4,17 @@
 use std::{borrow::Cow, net::SocketAddr, path::PathBuf, sync::Arc};
 
 use driftcheck_core::{
-    CheckOutput, CheckRequest, OutputFormat, check_all_to_string, check_cli_help_to_string,
+    Cancel, CheckOutput, CheckRequest, OutputFormat, check_all_to_string, check_cli_help_to_string,
     check_paths_to_string, check_symbols_to_string, check_terms_to_string,
 };
 use rmcp::{
-    ErrorData as McpError, ServerHandler, ServiceExt,
+    ErrorData as McpError, RoleServer, ServerHandler, ServiceExt,
     handler::server::{tool::ToolRouter, wrapper::Parameters},
     model::{
         CallToolResult, ContentBlock, Implementation, ProtocolVersion, ServerCapabilities,
         ServerConfig,
     },
+    service::RequestContext,
     tool, tool_handler, tool_router,
     transport::{
         stdio,
@@ -65,7 +66,7 @@ pub struct CheckParams {
 }
 
 impl CheckParams {
-    fn into_request(self) -> (CheckRequest, OutputFormat) {
+    pub fn into_request(self) -> (CheckRequest, OutputFormat) {
         (
             CheckRequest {
                 repo: PathBuf::from(self.repo.unwrap_or_else(|| ".".to_string())),
@@ -76,6 +77,7 @@ impl CheckParams {
                 cli_bin: self.cli_bin,
                 ignore_paths: self.ignore_paths,
                 ignore_symbols: self.ignore_symbols,
+                cancel: None,
             },
             self.format.into(),
         )
@@ -90,6 +92,27 @@ fn tool_result(res: Result<CheckOutput, String>) -> Result<CallToolResult, McpEr
         ])),
         Err(err) => Ok(CallToolResult::error(vec![ContentBlock::text(err)])),
     }
+}
+
+/// Run a blocking check off the async runtime and kill its help child when the MCP client
+/// cancels the request (or disconnects), an event rather than a deadline.
+pub async fn run_check(
+    cancelled: impl std::future::Future<Output = ()>,
+    mut req: CheckRequest,
+    check: fn(&CheckRequest, OutputFormat) -> Result<CheckOutput, String>,
+    fmt: OutputFormat,
+) -> Result<CallToolResult, McpError> {
+    let cancel = Cancel::new();
+    req.cancel = Some(cancel.clone());
+    let mut task = tokio::task::spawn_blocking(move || check(&req, fmt));
+    let joined = tokio::select! {
+        done = &mut task => done,
+        () = cancelled => {
+            cancel.cancel();
+            task.await
+        }
+    };
+    tool_result(joined.unwrap_or_else(|e| Err(format!("check task failed: {e}"))))
 }
 
 #[derive(Clone)]
@@ -112,39 +135,53 @@ impl DriftcheckMcpServer {
     }
 
     #[tool(description = "Run all configured deterministic doc-vs-code drift checks.")]
-    pub async fn check(&self, params: Parameters<CheckParams>) -> Result<CallToolResult, McpError> {
+    pub async fn check(
+        &self,
+        params: Parameters<CheckParams>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
         let (req, fmt) = params.0.into_request();
-        tool_result(check_all_to_string(&req, fmt))
+        run_check(ctx.ct.cancelled(), req, check_all_to_string, fmt).await
     }
 
     #[tool(description = "Check Markdown links and backticked file paths.")]
-    pub async fn paths(&self, params: Parameters<CheckParams>) -> Result<CallToolResult, McpError> {
+    pub async fn paths(
+        &self,
+        params: Parameters<CheckParams>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
         let (req, fmt) = params.0.into_request();
-        tool_result(check_paths_to_string(&req, fmt))
+        run_check(ctx.ct.cancelled(), req, check_paths_to_string, fmt).await
     }
 
     #[tool(description = "Check for banned or stale legacy terms.")]
-    pub async fn terms(&self, params: Parameters<CheckParams>) -> Result<CallToolResult, McpError> {
+    pub async fn terms(
+        &self,
+        params: Parameters<CheckParams>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
         let (req, fmt) = params.0.into_request();
-        tool_result(check_terms_to_string(&req, fmt))
+        run_check(ctx.ct.cancelled(), req, check_terms_to_string, fmt).await
     }
 
     #[tool(description = "Compare documented --flags against `<cli-bin> --help`.")]
     pub async fn cli_help(
         &self,
         params: Parameters<CheckParams>,
+        ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let (req, fmt) = params.0.into_request();
-        tool_result(check_cli_help_to_string(&req, fmt))
+        run_check(ctx.ct.cancelled(), req, check_cli_help_to_string, fmt).await
     }
 
     #[tool(description = "Check backticked code identifiers against source files.")]
     pub async fn symbols(
         &self,
         params: Parameters<CheckParams>,
+        ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let (req, fmt) = params.0.into_request();
-        tool_result(check_symbols_to_string(&req, fmt))
+        run_check(ctx.ct.cancelled(), req, check_symbols_to_string, fmt).await
     }
 }
 

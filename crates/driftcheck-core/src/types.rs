@@ -57,6 +57,61 @@ pub struct CheckOutput {
     pub coverage: CheckCoverage,
 }
 
+/// Explicit cancellation signal. Calling [`Cancel::cancel`] wakes every registered waiter;
+/// there is no clock involved.
+#[derive(Clone, Default)]
+pub struct Cancel(std::sync::Arc<std::sync::Mutex<CancelState>>);
+
+#[derive(Default)]
+struct CancelState {
+    cancelled: bool,
+    waiters: Vec<Box<dyn FnOnce() + Send>>,
+}
+
+impl std::fmt::Debug for Cancel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cancel")
+            .field("cancelled", &self.is_cancelled())
+            .finish()
+    }
+}
+
+impl Cancel {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.lock().map(|s| s.cancelled).unwrap_or(true)
+    }
+
+    /// Fire the signal once; later calls are no-ops.
+    pub fn cancel(&self) {
+        let waiters = match self.0.lock() {
+            Ok(mut s) if !s.cancelled => {
+                s.cancelled = true;
+                std::mem::take(&mut s.waiters)
+            }
+            _ => return,
+        };
+        for w in waiters {
+            w();
+        }
+    }
+
+    /// Run `f` when the signal fires, or immediately if it already has.
+    pub fn on_cancel(&self, f: impl FnOnce() + Send + 'static) {
+        let run_now = match self.0.lock() {
+            Ok(mut s) if !s.cancelled => {
+                s.waiters.push(Box::new(f));
+                return;
+            }
+            _ => f,
+        };
+        run_now();
+    }
+}
+
 /// Optional per-repository configuration loaded from `.driftcheck.toml`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -80,4 +135,5 @@ pub struct CheckRequest {
     pub cli_bin: Option<String>,
     pub ignore_paths: Vec<String>,
     pub ignore_symbols: Vec<String>,
+    pub cancel: Option<Cancel>,
 }

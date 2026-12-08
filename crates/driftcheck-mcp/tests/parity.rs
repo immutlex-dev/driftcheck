@@ -2,8 +2,7 @@ use driftcheck_core::{
     CheckRequest, OutputFormat, check_all_to_string, check_paths_to_string,
     check_symbols_to_string, check_terms_to_string,
 };
-use driftcheck_mcp::{CheckParams, DriftcheckMcpServer, ToolOutputFormat};
-use rmcp::handler::server::wrapper::Parameters;
+use driftcheck_mcp::{CheckParams, ToolOutputFormat, run_check};
 use tempfile::TempDir;
 
 #[tokio::test]
@@ -16,8 +15,6 @@ async fn mcp_and_core_produce_identical_bytes_across_formats() {
         "Broken [doc](docs/gone.md), old term legacy_host, dead `old_fn()`.\n",
     )
     .unwrap();
-
-    let server = DriftcheckMcpServer::new();
     let repo_str = dir.path().display().to_string();
 
     for (tool_fmt, core_fmt) in [
@@ -37,7 +34,7 @@ async fn mcp_and_core_produce_identical_bytes_across_formats() {
             ..Default::default()
         };
 
-        let mcp_all = server.check(Parameters(params.clone())).await.unwrap();
+        let mcp_all = run_check_for(&params, check_all_to_string).await.unwrap();
         let core_all = check_all_to_string(&req, core_fmt).unwrap();
         assert_eq!(mcp_all.is_error, Some(false));
         assert_eq!(
@@ -45,25 +42,35 @@ async fn mcp_and_core_produce_identical_bytes_across_formats() {
             core_all.rendered
         );
 
-        let mcp_paths = server.paths(Parameters(params.clone())).await.unwrap();
+        let mcp_paths = run_check_for(&params, check_paths_to_string).await.unwrap();
         let core_paths = check_paths_to_string(&req, core_fmt).unwrap();
         assert_eq!(
             mcp_paths.content[0].as_text().unwrap().text,
             core_paths.rendered
         );
 
-        let mcp_terms = server.terms(Parameters(params.clone())).await.unwrap();
+        let mcp_terms = run_check_for(&params, check_terms_to_string).await.unwrap();
         let core_terms = check_terms_to_string(&req, core_fmt).unwrap();
         assert_eq!(
             mcp_terms.content[0].as_text().unwrap().text,
             core_terms.rendered
         );
 
-        let mcp_syms = server.symbols(Parameters(params)).await.unwrap();
+        let mcp_syms = run_check_for(&params, check_symbols_to_string)
+            .await
+            .unwrap();
         let core_syms = check_symbols_to_string(&req, core_fmt).unwrap();
         assert_eq!(
             mcp_syms.content[0].as_text().unwrap().text,
             core_syms.rendered
         );
     }
+}
+
+async fn run_check_for(
+    params: &CheckParams,
+    check: fn(&CheckRequest, OutputFormat) -> Result<driftcheck_core::CheckOutput, String>,
+) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
+    let (req, fmt) = params.clone().into_request();
+    run_check(std::future::pending(), req, check, fmt).await
 }

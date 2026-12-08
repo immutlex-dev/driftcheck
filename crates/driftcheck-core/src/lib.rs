@@ -10,7 +10,7 @@ pub mod types;
 pub use color::{ColorMode, Painter, effective_color};
 use config::{collect_doc_files, resolve_config};
 pub use format::OutputFormat;
-pub use types::{CheckCoverage, CheckOutput, CheckRequest, DriftConfig, Finding};
+pub use types::{Cancel, CheckCoverage, CheckOutput, CheckRequest, DriftConfig, Finding};
 
 fn render_findings(
     mut findings: Vec<Finding>,
@@ -103,7 +103,8 @@ pub fn check_cli_help_to_string_with_color(
     let (repo, cfg) = resolve_config(req)?;
     let mut coverage = CheckCoverage::default();
     let docs = collect_doc_files(&repo, &cfg, &mut coverage);
-    let findings = checks::cli_help::check_cli_help(&repo, &cfg, &docs, &mut coverage)?;
+    let findings =
+        checks::cli_help::check_cli_help(&repo, &cfg, &docs, &mut coverage, req.cancel.as_ref())?;
     render_findings(findings, coverage, format, color)
 }
 
@@ -149,6 +150,7 @@ pub fn check_all_to_string_with_color(
         &cfg,
         &docs,
         &mut coverage,
+        req.cancel.as_ref(),
     )?);
     findings.extend(checks::symbols::check_symbols(
         &repo,

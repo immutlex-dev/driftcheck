@@ -54,7 +54,8 @@ for plain terminal text. Symbols are token matches, not resolved declarations;
 comments and strings can count. Remote URLs, link fragments, and behavior behind
 unchanged names are not checked. Missing doc roots, walk errors, unreadable
 source files, and empty source indexes are skipped. Help checks inspect inline
-code, execute the configured trusted binary, and have no execution deadline. Pass `--coverage` to
+code, execute the configured trusted binary, with stdin closed, and have no clock-based deadline (Ctrl-C/SIGTERM or MCP
+request cancellation kills the child). Pass `--coverage` to
 see docs scanned and skipped inputs; MCP returns that summary as a second text
 block.
 

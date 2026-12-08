@@ -1,7 +1,8 @@
 use std::{
     collections::BTreeSet,
     path::Path,
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
+    sync::mpsc,
 };
 
 use pulldown_cmark::{Event, Parser};
@@ -9,7 +10,7 @@ use regex::Regex;
 
 use crate::{
     config::line_for_offset,
-    types::{CheckCoverage, DriftConfig, Finding},
+    types::{Cancel, CheckCoverage, DriftConfig, Finding},
 };
 
 pub fn check_cli_help(
@@ -17,6 +18,7 @@ pub fn check_cli_help(
     cfg: &DriftConfig,
     docs: &[(std::path::PathBuf, String)],
     coverage: &mut CheckCoverage,
+    cancel: Option<&Cancel>,
 ) -> Result<Vec<Finding>, String> {
     let Some(cli_bin) = cfg.cli_bin.as_deref() else {
         coverage
@@ -37,7 +39,7 @@ pub fn check_cli_help(
         }
     };
 
-    let help_text = run_help(&bin_path, &["--help"])?;
+    let help_text = run_help(&bin_path, &["--help"], cancel)?;
     let flag_re = Regex::new(r"--[a-zA-Z0-9][a-zA-Z0-9-]*").map_err(|e| e.to_string())?;
     let mut live_flags: BTreeSet<String> = flag_re
         .find_iter(&help_text)
@@ -46,10 +48,14 @@ pub fn check_cli_help(
 
     // Also inspect top-level subcommands listed under `Commands:` in clap help.
     for sub in parse_subcommands(&help_text) {
-        if let Ok(sub_help) = run_help(&bin_path, &[&sub, "--help"]) {
-            for m in flag_re.find_iter(&sub_help) {
-                live_flags.insert(m.as_str().to_string());
+        match run_help(&bin_path, &[&sub, "--help"], cancel) {
+            Ok(sub_help) => {
+                for m in flag_re.find_iter(&sub_help) {
+                    live_flags.insert(m.as_str().to_string());
+                }
             }
+            Err(e) if cancel.is_some_and(Cancel::is_cancelled) => return Err(e),
+            Err(_) => {}
         }
     }
 
@@ -85,12 +91,60 @@ pub fn check_cli_help(
     Ok(findings)
 }
 
-fn run_help(bin: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new(bin)
+enum HelpEvent {
+    Exited(std::io::Result<Output>),
+    Cancelled,
+}
+
+/// Run `<bin> <args>` with stdin closed (EOF), so a binary waiting for input cannot hang. Block
+/// on the first event, either the child exiting or the explicit cancel signal; on cancel, kill
+/// the whole child process tree.
+fn run_help(bin: &Path, args: &[&str], cancel: Option<&Cancel>) -> Result<String, String> {
+    let label = format!("{} {}", bin.display(), args.join(" "));
+    if cancel.is_some_and(Cancel::is_cancelled) {
+        return Err(format!("{label}: cancelled"));
+    }
+    let child = Command::new(bin)
         .args(args)
-        .output()
-        .map_err(|e| format!("failed to run {} {}: {e}", bin.display(), args.join(" ")))?;
-    format_help_output(bin, args, output)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("failed to run {label}: {e}"))?;
+    let pid = child.id();
+    let (tx, rx) = mpsc::channel();
+    if let Some(cancel) = cancel {
+        let tx = tx.clone();
+        cancel.on_cancel(move || {
+            let _ = tx.send(HelpEvent::Cancelled);
+        });
+    }
+    std::thread::spawn(move || {
+        let _ = tx.send(HelpEvent::Exited(child.wait_with_output()));
+    });
+    match rx.recv() {
+        Ok(HelpEvent::Exited(output)) => {
+            let output = output.map_err(|e| format!("failed to run {label}: {e}"))?;
+            format_help_output(bin, args, output)
+        }
+        Ok(HelpEvent::Cancelled) => {
+            kill_process_tree(pid);
+            Err(format!("{label}: cancelled"))
+        }
+        Err(_) => Err(format!("{label}: help runner stopped unexpectedly")),
+    }
+}
+
+/// Terminate a cancelled help subprocess and its descendants so none outlives the check.
+fn kill_process_tree(pid: u32) {
+    let pid = pid.to_string();
+    let _ = if cfg!(windows) {
+        Command::new("taskkill")
+            .args(["/F", "/T", "/PID", &pid])
+            .output()
+    } else {
+        Command::new("kill").args(["-KILL", &pid]).output()
+    };
 }
 
 fn format_help_output(bin: &Path, args: &[&str], output: Output) -> Result<String, String> {

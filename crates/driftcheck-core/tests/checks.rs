@@ -1,5 +1,5 @@
 use driftcheck_core::{
-    CheckRequest, OutputFormat, check_all_to_string, check_cli_help_to_string,
+    Cancel, CheckRequest, OutputFormat, check_all_to_string, check_cli_help_to_string,
     check_paths_to_string, check_symbols_to_string, check_terms_to_string,
 };
 use tempfile::TempDir;
@@ -237,4 +237,80 @@ fn coverage_reports_scanned_docs_missing_roots_and_skipped_checks() {
             .any(|s| s.contains("cli_help"))
     );
     assert!(!out.coverage.warnings.is_empty());
+}
+
+fn write_cli(root: &std::path::Path, unix_body: &str, windows_body: &str) -> std::path::PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = windows_body;
+        let p = root.join("fake_cli.sh");
+        std::fs::write(&p, format!("#!/bin/sh\n{unix_body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+    #[cfg(windows)]
+    {
+        let _ = unix_body;
+        let p = root.join("fake_cli.cmd");
+        std::fs::write(&p, format!("@echo off\r\n{windows_body}\r\n")).unwrap();
+        p
+    }
+}
+
+#[test]
+fn cli_help_child_sees_closed_stdin() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("README.md"), "# Demo\n`--ok`\n").unwrap();
+    // Reads stdin to EOF before printing help; it would hang if stdin stayed open.
+    let bin = write_cli(
+        root,
+        "cat > /dev/null\necho '--ok'",
+        "more > nul\r\necho --ok",
+    );
+    let req = CheckRequest {
+        repo: root.to_path_buf(),
+        cli_bin: Some(bin.display().to_string()),
+        ..Default::default()
+    };
+    let out = check_cli_help_to_string(&req, OutputFormat::Json).unwrap();
+    assert_eq!(out.finding_count, 0, "{}", out.rendered);
+}
+
+#[test]
+fn cli_help_cancel_before_run_stops_without_spawning() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("README.md"), "# Demo\n`--help`\n").unwrap();
+    let bin = write_cli(root, "sleep 30", "ping -n 31 127.0.0.1 > nul");
+    let cancel = Cancel::new();
+    cancel.cancel();
+    let req = CheckRequest {
+        repo: root.to_path_buf(),
+        cli_bin: Some(bin.display().to_string()),
+        cancel: Some(cancel),
+        ..Default::default()
+    };
+    let err = check_cli_help_to_string(&req, OutputFormat::Json).unwrap_err();
+    assert!(err.contains("cancelled"), "unexpected error: {err}");
+}
+
+#[test]
+fn cli_help_cancel_kills_a_running_child() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("README.md"), "# Demo\n`--help`\n").unwrap();
+    let bin = write_cli(root, "sleep 30", "ping -n 31 127.0.0.1 > nul");
+    let cancel = Cancel::new();
+    let req = CheckRequest {
+        repo: root.to_path_buf(),
+        cli_bin: Some(bin.display().to_string()),
+        cancel: Some(cancel.clone()),
+        ..Default::default()
+    };
+    let canceller = std::thread::spawn(move || cancel.cancel());
+    let err = check_cli_help_to_string(&req, OutputFormat::Json).unwrap_err();
+    canceller.join().unwrap();
+    assert!(err.contains("cancelled"), "unexpected error: {err}");
 }

@@ -4,7 +4,7 @@ use std::{path::PathBuf, process::ExitCode};
 
 use clap::{Args, Parser, Subcommand};
 use driftcheck_core::{
-    CheckOutput, CheckRequest, ColorMode, OutputFormat, check_all_to_string_with_color,
+    Cancel, CheckOutput, CheckRequest, ColorMode, OutputFormat, check_all_to_string_with_color,
     check_cli_help_to_string_with_color, check_paths_to_string_with_color,
     check_symbols_to_string_with_color, check_terms_to_string_with_color,
 };
@@ -72,6 +72,7 @@ impl From<CommonArgs> for (CheckRequest, OutputFormat, ColorMode, bool) {
                 cli_bin: a.cli_bin,
                 ignore_paths: a.ignore_paths,
                 ignore_symbols: a.ignore_symbols,
+                cancel: None,
             },
             a.format,
             a.color,
@@ -104,25 +105,37 @@ fn emit(res: Result<CheckOutput, String>, show_coverage: bool) -> ExitCode {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    // Ctrl-C / SIGTERM is the cancel event: it kills a running help child and ends the check.
+    let cancel = Cancel::new();
+    let on_signal = cancel.clone();
+    if let Err(e) = ctrlc::set_handler(move || on_signal.cancel()) {
+        eprintln!("error: failed to install interrupt handler: {e}");
+        return ExitCode::from(2);
+    }
     let (res, show_coverage) = match cli.command {
         Command::Check(args) => {
-            let (req, fmt, color, cov) = args.into();
+            let (mut req, fmt, color, cov): (CheckRequest, _, _, _) = args.into();
+            req.cancel = Some(cancel.clone());
             (check_all_to_string_with_color(&req, fmt, color), cov)
         }
         Command::Paths(args) => {
-            let (req, fmt, color, cov) = args.into();
+            let (mut req, fmt, color, cov): (CheckRequest, _, _, _) = args.into();
+            req.cancel = Some(cancel.clone());
             (check_paths_to_string_with_color(&req, fmt, color), cov)
         }
         Command::Terms(args) => {
-            let (req, fmt, color, cov) = args.into();
+            let (mut req, fmt, color, cov): (CheckRequest, _, _, _) = args.into();
+            req.cancel = Some(cancel.clone());
             (check_terms_to_string_with_color(&req, fmt, color), cov)
         }
         Command::CliHelp(args) => {
-            let (req, fmt, color, cov) = args.into();
+            let (mut req, fmt, color, cov): (CheckRequest, _, _, _) = args.into();
+            req.cancel = Some(cancel.clone());
             (check_cli_help_to_string_with_color(&req, fmt, color), cov)
         }
         Command::Symbols(args) => {
-            let (req, fmt, color, cov) = args.into();
+            let (mut req, fmt, color, cov): (CheckRequest, _, _, _) = args.into();
+            req.cancel = Some(cancel.clone());
             (check_symbols_to_string_with_color(&req, fmt, color), cov)
         }
     };

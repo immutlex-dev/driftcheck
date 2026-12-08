@@ -32,6 +32,7 @@ schemars = ">=1.2.3"
 serde = { version = ">=1.0.229", features = ["derive"] }
 serde_json = ">=1.0.157"
 tempfile = ">=3.27.0"
+ctrlc = { version = ">=3.5.2", features = ["termination"] }
 tokio = { version = ">=1.54.1", features = ["io-std", "io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
 toml = ">=1.2.3"
 tower = { version = ">=0.5.3", features = ["util"] }

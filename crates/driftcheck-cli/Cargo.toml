@@ -21,6 +21,7 @@ path = "src/main.rs"
 
 [dependencies]
 clap.workspace = true
+ctrlc.workspace = true
 driftcheck-core = { version = ">=0.1.0", path = "../driftcheck-core" }
 
 [dev-dependencies]
