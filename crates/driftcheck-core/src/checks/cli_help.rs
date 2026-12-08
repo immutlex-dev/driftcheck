@@ -104,11 +104,16 @@ fn run_help(bin: &Path, args: &[&str], cancel: Option<&Cancel>) -> Result<String
     if cancel.is_some_and(Cancel::is_cancelled) {
         return Err(format!("{label}: cancelled"));
     }
-    let child = Command::new(bin)
+    let mut command = Command::new(bin);
+    command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    // Own process group on Unix so cancel can kill grandchildren too.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let child = command
         .spawn()
         .map_err(|e| format!("failed to run {label}: {e}"))?;
     let pid = child.id();
@@ -143,7 +148,9 @@ fn kill_process_tree(pid: u32) {
             .args(["/F", "/T", "/PID", &pid])
             .output()
     } else {
-        Command::new("kill").args(["-KILL", &pid]).output()
+        Command::new("kill")
+            .args(["-KILL", "--", &format!("-{pid}")])
+            .output()
     };
 }
 
