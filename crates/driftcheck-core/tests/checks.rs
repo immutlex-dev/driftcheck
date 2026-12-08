@@ -238,34 +238,3 @@ fn coverage_reports_scanned_docs_missing_roots_and_skipped_checks() {
     );
     assert!(!out.coverage.warnings.is_empty());
 }
-
-#[test]
-fn cli_help_enforces_configurable_timeout() {
-    let dir = TempDir::new().unwrap();
-    let root = dir.path();
-    std::fs::write(root.join("README.md"), "# Demo\n`--help`\n").unwrap();
-
-    #[cfg(unix)]
-    let bin = {
-        use std::os::unix::fs::PermissionsExt;
-        let p = root.join("hanging_cli.sh");
-        std::fs::write(&p, "#!/bin/sh\nsleep 5\n").unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        p
-    };
-    #[cfg(windows)]
-    let bin = {
-        let p = root.join("hanging_cli.cmd");
-        std::fs::write(&p, "@echo off\r\nping -n 6 127.0.0.1 > nul\r\n").unwrap();
-        p
-    };
-
-    let req = CheckRequest {
-        repo: root.to_path_buf(),
-        cli_bin: Some(bin.display().to_string()),
-        cli_timeout_ms: Some(100),
-        ..Default::default()
-    };
-    let err = check_cli_help_to_string(&req, OutputFormat::Json).unwrap_err();
-    assert!(err.contains("timed out"), "unexpected error: {err}");
-}

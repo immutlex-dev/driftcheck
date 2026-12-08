@@ -56,7 +56,6 @@ pub struct CheckParams {
     #[serde(default)]
     pub banned_terms: Vec<String>,
     pub cli_bin: Option<String>,
-    pub cli_timeout_ms: Option<u64>,
     #[serde(default)]
     pub ignore_paths: Vec<String>,
     #[serde(default)]
@@ -75,7 +74,6 @@ impl CheckParams {
                 extra_docs: self.extra_docs.into_iter().map(PathBuf::from).collect(),
                 banned_terms: self.banned_terms,
                 cli_bin: self.cli_bin,
-                cli_timeout_ms: self.cli_timeout_ms,
                 ignore_paths: self.ignore_paths,
                 ignore_symbols: self.ignore_symbols,
             },

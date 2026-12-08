@@ -1,7 +1,7 @@
 use std::{
     collections::BTreeSet,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Command, Output},
 };
 
 use pulldown_cmark::{Event, Parser};
@@ -37,7 +37,7 @@ pub fn check_cli_help(
         }
     };
 
-    let help_text = run_help(&bin_path, &["--help"], cfg.cli_timeout_ms)?;
+    let help_text = run_help(&bin_path, &["--help"])?;
     let flag_re = Regex::new(r"--[a-zA-Z0-9][a-zA-Z0-9-]*").map_err(|e| e.to_string())?;
     let mut live_flags: BTreeSet<String> = flag_re
         .find_iter(&help_text)
@@ -46,7 +46,7 @@ pub fn check_cli_help(
 
     // Also inspect top-level subcommands listed under `Commands:` in clap help.
     for sub in parse_subcommands(&help_text) {
-        if let Ok(sub_help) = run_help(&bin_path, &[&sub, "--help"], cfg.cli_timeout_ms) {
+        if let Ok(sub_help) = run_help(&bin_path, &[&sub, "--help"]) {
             for m in flag_re.find_iter(&sub_help) {
                 live_flags.insert(m.as_str().to_string());
             }
@@ -85,72 +85,12 @@ pub fn check_cli_help(
     Ok(findings)
 }
 
-fn run_help(bin: &Path, args: &[&str], timeout_ms: Option<u64>) -> Result<String, String> {
-    if let Some(ms) = timeout_ms {
-        return run_help_with_timeout(bin, args, ms);
-    }
+fn run_help(bin: &Path, args: &[&str]) -> Result<String, String> {
     let output = Command::new(bin)
         .args(args)
         .output()
         .map_err(|e| format!("failed to run {} {}: {e}", bin.display(), args.join(" ")))?;
     format_help_output(bin, args, output)
-}
-
-fn run_help_with_timeout(bin: &Path, args: &[&str], timeout_ms: u64) -> Result<String, String> {
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()
-        .map_err(|e| format!("failed to create timeout runtime: {e}"))?;
-    let child = Command::new(bin)
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("failed to run {} {}: {e}", bin.display(), args.join(" ")))?;
-    let pid = child.id();
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
-    });
-    let bin_display = bin.display().to_string();
-    let args_joined = args.join(" ");
-    let output = rt
-        .block_on(await_output_with_budget(
-            rx,
-            serde_json::Value::from(timeout_ms),
-        ))
-        .map_err(|e| {
-            kill_process(pid);
-            format!("{bin_display} {args_joined}: {e}")
-        })?;
-    format_help_output(bin, args, output)
-}
-
-/// Terminate a help subprocess that exceeded its budget so it does not outlive the check.
-fn kill_process(pid: u32) {
-    let pid = pid.to_string();
-    let _ = if cfg!(windows) {
-        Command::new("taskkill").args(["/F", "/T", "/PID", &pid]).output()
-    } else {
-        Command::new("kill").args(["-KILL", &pid]).output()
-    };
-}
-
-async fn await_output_with_budget(
-    rx: tokio::sync::oneshot::Receiver<std::io::Result<Output>>,
-    budget_json: serde_json::Value,
-) -> Result<Output, String> {
-    let timeout_ms: u64 =
-        serde_json::from_value(budget_json).map_err(|e| format!("invalid timeout budget: {e}"))?;
-    let budget = std::time::Duration::from_millis(timeout_ms);
-    let deadline = tokio::time::sleep_until(tokio::time::Instant::now() + budget);
-    tokio::pin!(deadline);
-    tokio::select! {
-        res = rx => res
-            .map_err(|_| "waiter dropped".to_string())?
-            .map_err(|e| format!("failed to run: {e}")),
-        _ = &mut deadline => Err(format!("timed out after {timeout_ms}ms")),
-    }
 }
 
 fn format_help_output(bin: &Path, args: &[&str], output: Output) -> Result<String, String> {

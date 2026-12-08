@@ -48,8 +48,6 @@ struct CommonArgs {
     banned_terms: Vec<String>,
     #[arg(long)]
     cli_bin: Option<String>,
-    #[arg(long)]
-    cli_timeout_ms: Option<u64>,
     #[arg(long = "ignore-path")]
     ignore_paths: Vec<String>,
     #[arg(long = "ignore-symbol")]
@@ -72,7 +70,6 @@ impl From<CommonArgs> for (CheckRequest, OutputFormat, ColorMode, bool) {
                 extra_docs: a.extra_docs,
                 banned_terms: a.banned_terms,
                 cli_bin: a.cli_bin,
-                cli_timeout_ms: a.cli_timeout_ms,
                 ignore_paths: a.ignore_paths,
                 ignore_symbols: a.ignore_symbols,
             },

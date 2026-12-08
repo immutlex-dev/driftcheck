@@ -65,7 +65,6 @@ pub struct DriftConfig {
     pub extra_docs: Vec<String>,
     pub banned_terms: Vec<String>,
     pub cli_bin: Option<String>,
-    pub cli_timeout_ms: Option<u64>,
     pub ignore_paths: Vec<String>,
     pub ignore_symbols: Vec<String>,
 }
@@ -79,7 +78,6 @@ pub struct CheckRequest {
     pub extra_docs: Vec<std::path::PathBuf>,
     pub banned_terms: Vec<String>,
     pub cli_bin: Option<String>,
-    pub cli_timeout_ms: Option<u64>,
     pub ignore_paths: Vec<String>,
     pub ignore_symbols: Vec<String>,
 }

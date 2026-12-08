@@ -43,9 +43,6 @@ pub fn resolve_config(req: &CheckRequest) -> Result<(PathBuf, DriftConfig), Stri
     if let Some(bin) = &req.cli_bin {
         cfg.cli_bin = Some(bin.clone());
     }
-    if let Some(timeout_ms) = req.cli_timeout_ms {
-        cfg.cli_timeout_ms = Some(timeout_ms);
-    }
     for p in &req.ignore_paths {
         cfg.ignore_paths.push(p.clone());
     }
