@@ -54,7 +54,10 @@ for plain terminal text. Symbols are token matches, not resolved declarations;
 comments and strings can count. Remote URLs, link fragments, and behavior behind
 unchanged names are not checked. Missing doc roots, walk errors, unreadable
 source files, and empty source indexes are skipped. Help checks inspect inline
-code, execute the configured trusted binary, and have no execution deadline.
+code, execute the configured trusted binary, and have no execution deadline unless
+`--cli-timeout-ms` is set (the child is killed on timeout). Pass `--coverage` to
+see docs scanned and skipped inputs; MCP returns that summary as a second text
+block.
 
 For MCP, run `driftcheck-mcp --stdio` or
 `driftcheck-mcp --http 127.0.0.1:8781`. Both require external MCP 2026-07-28

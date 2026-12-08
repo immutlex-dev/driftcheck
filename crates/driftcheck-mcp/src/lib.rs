@@ -86,9 +86,10 @@ impl CheckParams {
 
 fn tool_result(res: Result<CheckOutput, String>) -> Result<CallToolResult, McpError> {
     match res {
-        Ok(out) => Ok(CallToolResult::success(vec![ContentBlock::text(
-            out.rendered,
-        )])),
+        Ok(out) => Ok(CallToolResult::success(vec![
+            ContentBlock::text(out.rendered),
+            ContentBlock::text(out.coverage.format_summary()),
+        ])),
         Err(err) => Ok(CallToolResult::error(vec![ContentBlock::text(err)])),
     }
 }

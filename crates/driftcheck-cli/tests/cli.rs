@@ -8,7 +8,10 @@ fn binary_reports_version_and_retains_the_existing_commands() {
         .unwrap();
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
-    assert!(help.contains("Usage: driftcheck <COMMAND>"));
+    assert!(
+        help.contains("Usage: driftcheck <COMMAND>")
+            || help.contains("Usage: driftcheck.exe <COMMAND>")
+    );
     for command in ["check", "paths", "terms", "cli-help", "symbols"] {
         assert!(help.contains(command));
     }

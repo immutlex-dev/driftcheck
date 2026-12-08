@@ -107,6 +107,7 @@ fn run_help_with_timeout(bin: &Path, args: &[&str], timeout_ms: u64) -> Result<S
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("failed to run {} {}: {e}", bin.display(), args.join(" ")))?;
+    let pid = child.id();
     let (tx, rx) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
         let _ = tx.send(child.wait_with_output());
@@ -118,8 +119,21 @@ fn run_help_with_timeout(bin: &Path, args: &[&str], timeout_ms: u64) -> Result<S
             rx,
             serde_json::Value::from(timeout_ms),
         ))
-        .map_err(|e| format!("{bin_display} {args_joined}: {e}"))?;
+        .map_err(|e| {
+            kill_process(pid);
+            format!("{bin_display} {args_joined}: {e}")
+        })?;
     format_help_output(bin, args, output)
+}
+
+/// Terminate a help subprocess that exceeded its budget so it does not outlive the check.
+fn kill_process(pid: u32) {
+    let pid = pid.to_string();
+    let _ = if cfg!(windows) {
+        Command::new("taskkill").args(["/F", "/T", "/PID", &pid]).output()
+    } else {
+        Command::new("kill").args(["-KILL", &pid]).output()
+    };
 }
 
 async fn await_output_with_budget(
