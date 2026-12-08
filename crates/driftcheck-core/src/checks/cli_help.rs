@@ -113,18 +113,30 @@ fn run_help_with_timeout(bin: &Path, args: &[&str], timeout_ms: u64) -> Result<S
     });
     let bin_display = bin.display().to_string();
     let args_joined = args.join(" ");
-    let output = rt.block_on(async move {
-        let budget = std::time::Duration::from_millis(timeout_ms);
-        let deadline = tokio::time::sleep_until(tokio::time::Instant::now() + budget);
-        tokio::pin!(deadline);
-        tokio::select! {
-            res = rx => res
-                .map_err(|_| format!("{bin_display} {args_joined} waiter dropped"))?
-                .map_err(|e| format!("failed to run {bin_display} {args_joined}: {e}")),
-            _ = &mut deadline => Err(format!("{bin_display} {args_joined} timed out after {timeout_ms}ms")),
-        }
-    })?;
+    let output = rt
+        .block_on(await_output_with_budget(
+            rx,
+            serde_json::Value::from(timeout_ms),
+        ))
+        .map_err(|e| format!("{bin_display} {args_joined}: {e}"))?;
     format_help_output(bin, args, output)
+}
+
+async fn await_output_with_budget(
+    rx: tokio::sync::oneshot::Receiver<std::io::Result<Output>>,
+    budget_json: serde_json::Value,
+) -> Result<Output, String> {
+    let timeout_ms: u64 =
+        serde_json::from_value(budget_json).map_err(|e| format!("invalid timeout budget: {e}"))?;
+    let budget = std::time::Duration::from_millis(timeout_ms);
+    let deadline = tokio::time::sleep_until(tokio::time::Instant::now() + budget);
+    tokio::pin!(deadline);
+    tokio::select! {
+        res = rx => res
+            .map_err(|_| "waiter dropped".to_string())?
+            .map_err(|e| format!("failed to run: {e}")),
+        _ = &mut deadline => Err(format!("timed out after {timeout_ms}ms")),
+    }
 }
 
 fn format_help_output(bin: &Path, args: &[&str], output: Output) -> Result<String, String> {
